@@ -1,5 +1,8 @@
 import {useState,useEffect,useMemo} from 'react'
 import { supabase } from './supabase'
+import SupplierRegistration from './SupplierRegistration'
+import BookingForm from './BookingForm'
+import CustomerBookings from './CustomerBookings'
 const useLS=(k,d)=>{const[v,s]=useState(()=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}});useEffect(()=>localStorage.setItem(k,JSON.stringify(v)),[k,v]);return[v,s]}
 // Demo data: replace with your backend API. lat/lng are real Hyderabad localities, p = {litres: price in ₹}
 const TANKERS=[
@@ -66,13 +69,99 @@ useEffect(()=>{
  }
 },[])
  useEffect(()=>{if(user)getLoc()},[user])
- const list=useMemo(()=>!loc?[]:TANKERS.map(t=>({...t,d:km(loc,t)})).filter(t=>t.d<=7&&(!qty||t.p[qty])).map(t=>({...t,q:qty||+Object.keys(t.p)[0]})).sort((a,b)=>sort==='p'?a.p[a.q]-b.p[b.q]:sort==='r'?b.r-a.r:a.d-b.d),[loc,qty,sort])
+ const [tankers, setTankers] = useState([])
+const [tankerError, setTankerError] = useState('')
+const [loadingTankers, setLoadingTankers] = useState(true)
+
+useEffect(() => {
+  if (!user) return
+
+  let cancelled = false
+
+  async function loadTankers() {
+    setLoadingTankers(true)
+    setTankerError('')
+
+    try {
+      const [supplierResult, tankerResult] = await Promise.all([
+        supabase
+          .from('suppliers')
+          .select('id, business_name')
+          .eq('verification_status', 'verified'),
+        supabase
+          .from('tankers')
+          .select('id, supplier_id, capacity_liters, price, service_area, latitude, longitude')
+          .eq('is_active', true)
+      ])
+
+      if (supplierResult.error) throw supplierResult.error
+      if (tankerResult.error) throw tankerResult.error
+
+      const suppliers = supplierResult.data
+
+      const data = tankerResult.data
+        .filter(t =>
+          t.latitude !== null &&
+          t.longitude !== null &&
+          suppliers.some(s => s.id === t.supplier_id)
+        )
+        .map(t => ({
+          id: t.id,
+          n: suppliers.find(s => s.id === t.supplier_id).business_name,
+          a: t.service_area,
+          lat: Number(t.latitude),
+          lng: Number(t.longitude),
+          p: {
+            [t.capacity_liters]: Number(t.price)
+          }
+        }))
+      
+        
+      if (!cancelled) setTankers(data)
+    } catch (err) {
+      if (!cancelled) {
+        setTankers([])
+        setTankerError(err.message)
+      }
+    } finally {
+      if (!cancelled) setLoadingTankers(false)
+    }
+  }
+
+  loadTankers()
+
+  return () => {
+    cancelled = true
+  }
+}, [user])
+
+const list = useMemo(() => {
+  if (!loc) return []
+
+  return tankers
+    .map(t => ({
+      ...t,
+      d: km(loc, t),
+      q: Number(Object.keys(t.p)[0])
+    }))
+    .filter(t => !qty || t.q === qty)
+    .sort((a, b) =>
+      sort === 'p'
+        ? a.p[a.q] - b.p[b.q]
+        : a.d - b.d
+    )
+}, [loc, qty, sort, tankers])
  const say=m=>{setToast(m);setTimeout(()=>setToast(''),3000)}
 
 if(authLoading)return <Wrap><div className="card mut">Checking login...</div></Wrap>
 if(!user)return<Signup done={setUser}/>
  const ini=user.name.split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase()
  const go=s=>()=>setScr(s)
+ if (scr === 'supplier') return (
+  <Wrap>
+    <SupplierRegistration onBack={go('home')} />
+  </Wrap>
+)
 
  if(scr==='wallet')return<Wrap><Back t="Wallet" go={go('home')}/>
   <Wallet bal={bal} pend={pend} setPend={setPend} say={say} goA={go('approvals')}/><Toast t={toast}/></Wrap>
@@ -82,10 +171,11 @@ if(!user)return<Signup done={setUser}/>
   {pend.map(p=><div className="card" key={p.id}><div className="row sp"><b>{inr(p.amt)} via {p.app}</b><span className="mut">{p.id}</span></div>
    <div className="row"><button className="btn" onClick={()=>{setBal(bal+p.amt);setPend(pend.filter(x=>x.id!==p.id));say('Money added to wallet')}}>Confirm paid</button>
    <button className="btn red" onClick={()=>setPend(pend.filter(x=>x.id!==p.id))}>Cancel</button></div></div>)}<Toast t={toast}/></Wrap>
- if(scr==='bookings')return<Wrap><Back t="My bookings" go={go('profile')}/>
-  {!bks.length&&<div className="card mut">No bookings yet.</div>}
-  {[...bks].reverse().map(b=><div className="card" key={b.id}><b style={{fontSize:18}}>{b.n}</b><div className="mut">{b.q.toLocaleString('en-IN')} L · {b.date} · {b.l}</div>
-   <div style={{margin:'8px 0'}}>📍 {b.addr}</div><div className="row sp"><b>{inr(b.total)}</b><Track b={b}/></div></div>)}</Wrap>
+ if (scr === 'bookings') return (
+  <Wrap>
+    <CustomerBookings onBack={go('profile')} />
+  </Wrap>
+)
  if(scr==='password')return<Wrap><Back t="Manage password" go={go('profile')}/><PwdSet pwd={pwd} setPwd={p=>{setPwd(p);say('Password saved');setScr('profile')}}/><Toast t={toast}/></Wrap>
  if(scr==='profile')return<Wrap><Back t="Profile" go={go('home')}/>
   <div className="row" style={{margin:'8px 0 20px'}}><div className="av" style={{width:88,height:88,fontSize:30}}>{ini}</div><div><h2>{user.name}</h2><div className="mut">+91 {user.phone}</div></div></div>
@@ -102,19 +192,38 @@ if(!user)return<Signup done={setUser}/>
  return<Wrap>
   <div className="top"><button className="pin" onClick={getLoc}>◎</button><div className="loc"><div className="cap" style={{margin:0}}>Your location</div><b>{place}</b></div>
    <div className="chip">{inr(bal)}<button className="plus" onClick={go('wallet')}>+</button></div><button className="av" onClick={go('profile')}>{ini}</button></div>
+   <button
+  className="btn"
+  style={{ marginBottom: 20 }}
+  onClick={go('supplier')}
+>
+  Become a supplier
+</button>
   <div className="eyebrow">Hyderabad · Live availability</div><h1 style={{margin:'12px 0'}}>Tankers near you</h1>
   <p className="mut" style={{fontSize:18}}>Verified water tanker suppliers within 7 km. Book a slot, pay from your wallet.</p>
   <p style={{fontSize:18,margin:'28px 0 14px'}}><b>{list.length}</b> tankers available</p>
-  <div className="row"><select className="pill" value={sort} onChange={e=>setSort(e.target.value)}><option value="d">Distance: Nearest</option><option value="p">Price: Low to High</option><option value="r">Rating: High to Low</option></select>
+  {loadingTankers && <p>Loading tankers...</p>}
+
+{tankerError && (
+  <p style={{ color: 'red' }}>{tankerError}</p>
+)}
+  <div className="row"><select className="pill" value={sort} onChange={e=>setSort(e.target.value)}><option value="d">Distance: Nearest</option><option value="p">Price: Low to High</option></select>
    <button className="pill" onClick={()=>setFil(!fil)}>⚙ Filters{qty?' (1)':''}</button></div>
   {fil&&<div className="card" style={{marginTop:12}}><div className="cap" style={{marginTop:0}}>Quantity</div><div className="row" style={{flexWrap:'wrap'}}>
    {QTY.map(q=><button key={q} className={'pill'+(qty===q?' on':'')} onClick={()=>setQty(qty===q?0:q)}>{q.toLocaleString('en-IN')} L</button>)}</div></div>}
   <div style={{marginTop:16}}>{!loc&&<div className="card mut">Location not available. Enable location and tap the pin to see tankers within 7 km.</div>}
   {list.map(t=><div className="card" key={t.id}><div className="row" style={{alignItems:'flex-start'}}><div className="logo">{t.n.split(' ').slice(0,2).map(w=>w[0]).join('')}</div>
-   <div style={{flex:1}}><div className="row sp" style={{alignItems:'flex-start'}}><b style={{fontSize:20}}>{t.n}</b><span className="rate">{t.r}</span></div>
+   <div style={{flex:1}}><div className="row sp" style={{alignItems:'flex-start'}}><b style={{fontSize:20}}>{t.n}</b></div>
    <div className="mut">📍 {t.a} · {t.d.toFixed(1)} km</div>
-   <div className="row sp" style={{marginTop:14}}><div className="price">{inr(t.p[t.q])} <small>/ {t.q.toLocaleString('en-IN')} L</small></div><button className="book" onClick={()=>setSel(t)}>Book ↗</button></div></div></div></div>)}</div>
-  {sel&&<Sheet t={sel} close={()=>setSel(null)} bal={bal} pwd={pwd} user={user} pay={(b)=>{setBal(bal-b.total);setBks([...bks,b])}} goW={()=>{setSel(null);say('Add money to continue');setScr('wallet')}} goP={()=>{setSel(null);say('Set a wallet password first');setScr('password')}}/>}
+   <div className="row sp" style={{marginTop:14}}><div className="price">{inr(t.p[t.q])} <small>/ {t.q.toLocaleString('en-IN')} L</small></div><button className="book" onClick={() => setSel(t)}>
+  Book tanker
+</button></div></div></div></div>)}</div>
+  {sel && (
+  <BookingForm
+    tanker={sel}
+    onClose={() => setSel(null)}
+  />
+)}
   <Toast t={toast}/></Wrap>}
 
 const Wrap=({children})=><div className="app">{children}</div>
