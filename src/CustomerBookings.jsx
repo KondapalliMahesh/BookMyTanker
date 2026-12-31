@@ -5,7 +5,9 @@ import { supabase } from './supabase'
 export default function CustomerBookings({ onBack }) {
   const [bookings, setBookings] = useState([])
   const [loading, setLoading] = useState(true)
+  const [statusFilter, setStatusFilter] = useState('all')
   const [error, setError] = useState('')
+  const [cancelling, setCancelling] = useState(false)
 
   useEffect(() => {
     loadBookings()
@@ -39,14 +41,45 @@ export default function CustomerBookings({ onBack }) {
       setLoading(false)
     }
   }
+  async function cancelBooking(id) {
+  if (cancelling) return
 
-  const colors = {
-    pending: '#d97706',
-    accepted: 'green',
-    rejected: 'red',
-    completed: '#10685f'
+  if (!window.confirm('Are you sure you want to cancel this booking?')) {
+    return
   }
 
+  setCancelling(true)
+  setError('')
+
+  try {
+    const { error } = await supabase.rpc(
+      'cancel_tanker_booking',
+      {
+        p_booking_id: id
+      }
+    )
+
+    if (error) throw error
+
+    await loadBookings()
+  } catch (err) {
+    setError(err.message)
+  } finally {
+    setCancelling(false)
+  }
+}
+  const colors = {
+  pending: '#d97706',
+  accepted: 'green',
+  rejected: 'red',
+  completed: '#10685f',
+  cancelled: '#6b7280'
+}
+  
+  const filteredBookings = bookings.filter(booking =>
+  statusFilter === 'all' ||
+  booking.status === statusFilter
+)
   return (
     <div>
       <div className="back">
@@ -61,14 +94,35 @@ export default function CustomerBookings({ onBack }) {
       >
         Refresh bookings
       </button>
+      
+      <div className="cap">Filter by status</div>
 
+<select
+  className="input"
+  value={statusFilter}
+  onChange={e => setStatusFilter(e.target.value)}
+  style={{ marginBottom: 16 }}
+>
+  <option value="all">All bookings</option>
+  <option value="pending">Pending</option>
+  <option value="accepted">Accepted</option>
+  <option value="rejected">Rejected</option>
+  <option value="completed">Completed</option>
+  <option value="cancelled">Cancelled</option>
+</select>
+
+{!loading && !error &&
+  bookings.length > 0 &&
+  filteredBookings.length === 0 && (
+    <div className="card">No matching bookings.</div>
+)}
       {loading && <p>Loading bookings...</p>}
 
       {!loading && !error && bookings.length === 0 && (
         <div className="card">No bookings yet.</div>
       )}
 
-      {bookings.map(booking => (
+      {filteredBookings.map(booking => (
         <div className="card" key={booking.id}
           style={{ marginTop: 16 }}>
 
@@ -90,6 +144,18 @@ export default function CustomerBookings({ onBack }) {
           }}>
             <b>{booking.status.toUpperCase()}</b>
           </p>
+          {['pending', 'accepted'].includes(booking.status) && (
+  <button
+    className="btn red"
+    disabled={
+      cancelling || loading ||
+      new Date(booking.scheduled_at).getTime() <= Date.now()
+    }
+    onClick={() => cancelBooking(booking.id)}
+  >
+    {cancelling ? 'Please wait...' : 'Cancel booking'}
+  </button>
+)}
         </div>
       ))}
 

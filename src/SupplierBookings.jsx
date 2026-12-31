@@ -5,6 +5,7 @@ import { supabase } from './supabase'
 export default function SupplierBookings({ supplierId, onBack }) {
   const [bookings, setBookings] = useState([])
   const [loading, setLoading] = useState(true)
+  const [statusFilter, setStatusFilter] = useState('all')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -75,7 +76,11 @@ export default function SupplierBookings({ supplierId, onBack }) {
       setSaving(false)
     }
   }
-
+  
+  const filteredBookings = bookings.filter(booking =>
+  statusFilter === 'all' ||
+  booking.status === statusFilter
+)
   return (
     <div>
       <div className="back">
@@ -100,14 +105,35 @@ export default function SupplierBookings({ supplierId, onBack }) {
           Refresh bookings
         </button>
       </div>
+      
+      <div className="cap">Filter by status</div>
 
+<select
+  className="input"
+  value={statusFilter}
+  onChange={e => setStatusFilter(e.target.value)}
+  style={{ marginBottom: 16 }}
+>
+  <option value="all">All bookings</option>
+  <option value="pending">Pending</option>
+  <option value="accepted">Accepted</option>
+  <option value="rejected">Rejected</option>
+  <option value="completed">Completed</option>
+  <option value="cancelled">Cancelled</option>
+</select>
+
+{!loading && !error &&
+  bookings.length > 0 &&
+  filteredBookings.length === 0 && (
+    <div className="card">No matching bookings.</div>
+)}
       {loading && <p>Loading bookings...</p>}
 
       {!loading && !error && bookings.length === 0 && (
         <div className="card">No bookings received yet.</div>
       )}
 
-      {bookings.map(booking => (
+      {filteredBookings.map(booking => (
         <div className="card" key={booking.id}>
           <h2>₹{booking.total_amount}</h2>
 
@@ -151,6 +177,20 @@ export default function SupplierBookings({ supplierId, onBack }) {
               </button>
             </>
           )}
+          {booking.status === 'accepted' && (
+  <button
+    className="btn"
+    disabled={
+      saving || loading ||
+      new Date(booking.scheduled_at).getTime() > Date.now()
+    }
+    onClick={() =>
+      respondToBooking(booking.id, 'completed')
+    }
+  >
+    Mark as delivered
+  </button>
+)}
         </div>
       ))}
 

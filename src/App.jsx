@@ -3,6 +3,7 @@ import { supabase } from './supabase'
 import SupplierRegistration from './SupplierRegistration'
 import BookingForm from './BookingForm'
 import CustomerBookings from './CustomerBookings'
+import AdminDashboard from './AdminDashboard'
 const useLS=(k,d)=>{const[v,s]=useState(()=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}});useEffect(()=>localStorage.setItem(k,JSON.stringify(v)),[k,v]);return[v,s]}
 // Demo data: replace with your backend API. lat/lng are real Hyderabad localities, p = {litres: price in ₹}
 const TANKERS=[
@@ -153,10 +154,34 @@ const list = useMemo(() => {
 }, [loc, qty, sort, tankers])
  const say=m=>{setToast(m);setTimeout(()=>setToast(''),3000)}
 
+const [isAdmin, setIsAdmin] = useState(false)
+
+useEffect(() => {
+  let active = true
+  setIsAdmin(false)
+
+  if (user) {
+    supabase.rpc('is_bookmytanker_admin')
+      .then(({ data, error }) => {
+        if (active) {
+          setIsAdmin(!error && data === true)
+        }
+      })
+  }
+
+  return () => {
+    active = false
+  }
+}, [user])
 if(authLoading)return <Wrap><div className="card mut">Checking login...</div></Wrap>
 if(!user)return<Signup done={setUser}/>
  const ini=user.name.split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase()
  const go=s=>()=>setScr(s)
+ if (scr === 'admin' && isAdmin) return (
+  <Wrap>
+    <AdminDashboard onBack={go('profile')} />
+  </Wrap>
+)
  if (scr === 'supplier') return (
   <Wrap>
     <SupplierRegistration onBack={go('home')} />
@@ -182,6 +207,14 @@ if(!user)return<Signup done={setUser}/>
   <div className="card row sp"><div><div className="cap" style={{margin:0}}>Wallet balance</div><div className="serif" style={{fontSize:40}}>{inr(bal)}</div></div><button className="book" style={{background:'var(--teal)',color:'#fff'}} onClick={go('wallet')}>＋ Add</button></div>
   <div className="card" style={{padding:'0 18px'}}>{[['🧾','My bookings','Slots, addresses and tracking','bookings'],['🔒','Manage password','Set a 4-digit wallet password','password'],['🛡️','Wallet top-up approvals','Confirm UPI payments','approvals']].map(([i,t,s,k])=>
    <div className="li" key={k} onClick={go(k)}><div className="pin">{i}</div><div style={{flex:1}}><b style={{fontSize:19}}>{t}</b><div className="mut">{s}</div></div>›</div>)}</div>
+  {isAdmin && (
+  <button
+    className="btn"
+    onClick={go('admin')}
+  >
+    Admin dashboard
+  </button>
+)}
   <button className="btn red" onClick={async()=>{
  const {error}=await supabase.auth.signOut()
  if(error){say(error.message);return}
