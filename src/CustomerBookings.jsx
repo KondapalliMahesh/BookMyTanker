@@ -1,9 +1,11 @@
 
 import { useState, useEffect } from 'react'
 import { supabase } from './supabase'
+import DeliveryReview from './DeliveryReview'
 
 export default function CustomerBookings({ onBack }) {
   const [bookings, setBookings] = useState([])
+  const [reviews, setReviews] = useState([])
   const [loading, setLoading] = useState(true)
   const [statusFilter, setStatusFilter] = useState('all')
   const [error, setError] = useState('')
@@ -32,7 +34,16 @@ export default function CustomerBookings({ onBack }) {
         .order('created_at', { ascending: false })
 
       if (error) throw error
+      
+      const { data: reviewData, error: reviewError } =
+  await supabase
+    .from('reviews')
+    .select('booking_id, rating, comment')
+    .eq('customer_id', auth.user.id)
 
+if (reviewError) throw reviewError
+
+setReviews(reviewData || [])
       setBookings(data || [])
     } catch (err) {
       setBookings([])
@@ -144,6 +155,13 @@ export default function CustomerBookings({ onBack }) {
           }}>
             <b>{booking.status.toUpperCase()}</b>
           </p>
+          {booking.status === 'completed' && (
+  <DeliveryReview
+    bookingId={booking.id}
+    review={reviews.find(r => r.booking_id === booking.id)}
+    onSubmitted={loadBookings}
+  />
+)}
           {['pending', 'accepted'].includes(booking.status) && (
   <button
     className="btn red"

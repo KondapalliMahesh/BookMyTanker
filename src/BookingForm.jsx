@@ -1,5 +1,5 @@
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { supabase } from './supabase'
 
 const istDate = offset =>
@@ -14,6 +14,10 @@ export default function BookingForm({ tanker, onClose }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [bookingId, setBookingId] = useState(null)
+  const [availableSlots, setAvailableSlots] = useState([])
+  const [loadingSlots, setLoadingSlots] = useState(true)
+  const [slotError, setSlotError] = useState('')
+  const [refresh, setRefresh] = useState(0)
 
   const price = tanker.p[tanker.q]
   const slots = [0, 3, 6, 9, 12, 15, 18, 21]
@@ -22,27 +26,79 @@ export default function BookingForm({ tanker, onClose }) {
     return `${date}T${String(h).padStart(2, '0')}:00:00+05:30`
   }
 
+  function isAvailable(h) {
+    const time = new Date(slotTime(h)).getTime()
+
+    return availableSlots.includes(time) &&
+      time > Date.now()
+  }
+
+  useEffect(() => {
+    let active = true
+
+    async function loadSlots() {
+      setLoadingSlots(true)
+      setSlotError('')
+      setAvailableSlots([])
+      setHour('')
+
+      try {
+        const { data, error } = await supabase.rpc(
+          'get_available_tanker_slots',
+          {
+            p_tanker_id: tanker.id,
+            p_date: date
+          }
+        )
+
+        if (error) throw error
+
+        if (active) {
+          setAvailableSlots(
+            (data || []).map(
+              s => new Date(s.scheduled_at).getTime()
+            )
+          )
+        }
+      } catch (err) {
+        if (active) setSlotError(err.message)
+      } finally {
+        if (active) setLoadingSlots(false)
+      }
+    }
+
+    loadSlots()
+
+    return () => {
+      active = false
+    }
+  }, [tanker.id, date, refresh])
+
   async function submitBooking(e) {
     e.preventDefault()
     setError('')
 
-    if (hour === '' || address.trim().length < 5) {
-      setError('Select a time slot and enter your delivery address.')
+    if (saving || loadingSlots) return
+
+    if (hour === '' || !isAvailable(hour)) {
+      setError('Please select an available delivery slot.')
       return
     }
 
-    if (saving) return
+    if (address.trim().length < 5) {
+      setError('Please enter a valid delivery address.')
+      return
+    }
+
     setSaving(true)
 
     try {
-      const scheduledAt = new Date(slotTime(hour)).toISOString()
-
       const { data, error } = await supabase.rpc(
         'create_tanker_booking',
         {
           p_tanker_id: tanker.id,
           p_delivery_address: address.trim(),
-          p_scheduled_at: scheduledAt,
+          p_scheduled_at: new Date(slotTime(hour)).toISOString(),
           p_expected_price: price
         }
       )
@@ -51,11 +107,12 @@ export default function BookingForm({ tanker, onClose }) {
 
       setBookingId(data)
     } catch (err) {
-      setError(
-        err.code === '23505'
-          ? 'This slot is already booked. Choose another slot.'
-          : err.message
-      )
+      if (err.code === '23505') {
+        setError('This slot is already booked. Choose another slot.')
+        setRefresh(r => r + 1)
+      } else {
+        setError(err.message)
+      }
     } finally {
       setSaving(false)
     }
@@ -88,9 +145,11 @@ export default function BookingForm({ tanker, onClose }) {
             <select
               className="input"
               value={date}
+              disabled={saving}
               onChange={e => {
                 setDate(e.target.value)
                 setHour('')
+                setError('')
               }}
             >
               <option value={istDate(0)}>Today</option>
@@ -99,19 +158,63 @@ export default function BookingForm({ tanker, onClose }) {
 
             <div className="cap">Delivery slot (IST)</div>
 
+            {loadingSlots && <p>Checking availability...</p>}
+
+            {slotError && (
+              <p role="alert" style={{ color: 'red' }}>
+                {slotError}
+              </p>
+            )}
+
+            {!loadingSlots && !slotError &&
+              availableSlots.length === 0 && (
+                <p>No available delivery slots.</p>
+            )}
+
             <div className="grid">
-              {slots.map(h => (
-                <button
-                  key={h}
-                  type="button"
-                  className={'pill' + (hour === String(h) ? ' on' : '')}
-                  disabled={new Date(slotTime(h)).getTime() <= Date.now()}
-                  onClick={() => setHour(String(h))}
-                >
-                  {String(h).padStart(2, '0')}:00 – {String(h + 3).padStart(2, '0')}:00
-                </button>
-              ))}
+              {slots.map(h => {
+                const available = isAvailable(h)
+
+                return (
+                  <button
+                    key={h}
+                    type="button"
+                    className={'pill' +
+                      (hour === String(h) ? ' on' : '')}
+                    disabled={
+                      saving || loadingSlots || !available
+                    }
+                    style={{ opacity: available ? 1 : 0.5 }}
+                    onClick={() => setHour(String(h))}
+                  >
+                    {String(h).padStart(2, '0')}:00 – {
+                      String(h + 3).padStart(2, '0')
+                    }:00
+
+                    <span style={{
+                      display: 'block',
+                      fontSize: 12,
+                      marginTop: 5
+                    }}>
+                      {loadingSlots
+                        ? 'Checking...'
+                        : available
+                          ? 'Available'
+                          : 'Unavailable'}
+                    </span>
+                  </button>
+                )
+              })}
             </div>
+
+            <button
+              className="btn"
+              type="button"
+              disabled={loadingSlots || saving}
+              onClick={() => setRefresh(r => r + 1)}
+            >
+              Refresh availability
+            </button>
 
             <div className="cap">Delivery address</div>
 
@@ -140,7 +243,9 @@ export default function BookingForm({ tanker, onClose }) {
             <button
               className="btn"
               type="submit"
-              disabled={saving}
+              disabled={
+                saving || loadingSlots || hour === ''
+              }
             >
               {saving ? 'Submitting...' : 'Request booking'}
             </button>

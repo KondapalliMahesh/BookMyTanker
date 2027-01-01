@@ -4,6 +4,7 @@ import SupplierRegistration from './SupplierRegistration'
 import BookingForm from './BookingForm'
 import CustomerBookings from './CustomerBookings'
 import AdminDashboard from './AdminDashboard'
+import Notifications from './Notifications'
 const useLS=(k,d)=>{const[v,s]=useState(()=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}});useEffect(()=>localStorage.setItem(k,JSON.stringify(v)),[k,v]);return[v,s]}
 // Demo data: replace with your backend API. lat/lng are real Hyderabad localities, p = {litres: price in ₹}
 const TANKERS=[
@@ -173,10 +174,47 @@ useEffect(() => {
     active = false
   }
 }, [user])
+const [unreadCount, setUnreadCount] = useState(0)
+
+useEffect(() => {
+  let active = true
+
+  if (!user) {
+    setUnreadCount(0)
+    return
+  }
+
+  if (scr !== 'home' && scr !== 'profile') return
+
+  async function loadUnreadCount() {
+    const { count, error } = await supabase
+      .from('notifications')
+      .select('id', { count: 'exact', head: true })
+      .eq('is_read', false)
+
+    if (active && !error) {
+      setUnreadCount(count || 0)
+    }
+  }
+
+  loadUnreadCount()
+
+  const timer = setInterval(loadUnreadCount, 30000)
+
+  return () => {
+    active = false
+    clearInterval(timer)
+  }
+}, [user, scr])
 if(authLoading)return <Wrap><div className="card mut">Checking login...</div></Wrap>
 if(!user)return<Signup done={setUser}/>
  const ini=user.name.split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase()
  const go=s=>()=>setScr(s)
+ if (scr === 'notifications') return (
+  <Wrap>
+    <Notifications onBack={go('home')} />
+  </Wrap>
+)
  if (scr === 'admin' && isAdmin) return (
   <Wrap>
     <AdminDashboard onBack={go('profile')} />
@@ -224,7 +262,31 @@ if(!user)return<Signup done={setUser}/>
 
  return<Wrap>
   <div className="top"><button className="pin" onClick={getLoc}>◎</button><div className="loc"><div className="cap" style={{margin:0}}>Your location</div><b>{place}</b></div>
-   <div className="chip">{inr(bal)}<button className="plus" onClick={go('wallet')}>+</button></div><button className="av" onClick={go('profile')}>{ini}</button></div>
+   <div className="chip">{inr(bal)}<button className="plus" onClick={go('wallet')}>+</button></div>
+   <button
+  className="pin"
+  onClick={go('notifications')}
+  aria-label="Notifications"
+  style={{ position: 'relative', flexShrink: 0 }}
+>
+  🔔
+
+  {unreadCount > 0 && (
+    <span style={{
+      position: 'absolute',
+      top: -5,
+      right: -5,
+      background: '#dc2626',
+      color: 'white',
+      borderRadius: 20,
+      padding: '2px 6px',
+      fontSize: 12
+    }}>
+      {unreadCount > 99 ? '99+' : unreadCount}
+    </span>
+  )}
+</button>
+   <button className="av" onClick={go('profile')}>{ini}</button></div>
    <button
   className="btn"
   style={{ marginBottom: 20 }}
